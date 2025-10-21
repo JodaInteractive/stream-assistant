@@ -1,9 +1,11 @@
 use bevy::{
-    color::palettes::css::{GREEN, RED},
     prelude::*,
-    window::WindowMode,
+    window::{WindowMode, WindowResolution},
 };
-use bevy_mod_audio::{ModAudioPlugins, microphone::MicrophoneAudio};
+
+use crate::microphone::{MicrophoneAudio, MicrophonePlugin};
+
+mod microphone;
 
 fn main() -> AppExit {
     App::new()
@@ -12,7 +14,7 @@ fn main() -> AppExit {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "PngTuber".to_string(),
-                        resolution: (512., 512.).into(),
+                        resolution: WindowResolution::new(512, 512),
                         mode: WindowMode::Windowed,
                         resizable: false,
                         ..default()
@@ -21,9 +23,16 @@ fn main() -> AppExit {
                 })
                 .set(ImagePlugin::default_nearest()),
         )
-        .add_plugins(ModAudioPlugins)
+        .add_plugins(MicrophonePlugin)
         .add_systems(Startup, setup)
-        .add_systems(FixedUpdate, (detect_voice, animate_tuber))
+        .add_systems(
+            Update,
+            (
+                (blink_timer, detect_voice),
+                (animate_tuber, animate_voice_indicator),
+            )
+                .chain(),
+        )
         .run()
 }
 
@@ -36,7 +45,7 @@ struct PngTuberAnimationIndices {
 }
 
 #[derive(Component)]
-struct PngTuberAnimationTimer(Timer);
+struct PngTuberBlinkTimer(Timer);
 
 #[derive(Component)]
 struct PngTuberState {
@@ -52,7 +61,7 @@ fn setup(
     asset_server: Res<AssetServer>,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
-    commands.spawn((Camera2d { ..default() }, Msaa::Off));
+    commands.spawn((Camera2d, Msaa::Off));
 
     let png_tuber = asset_server.load("tubers/pngTuber.png");
     let layout = TextureAtlasLayout::from_grid(UVec2::splat(32), 4, 1, None, None);
@@ -69,12 +78,11 @@ fn setup(
             TextureAtlas {
                 layout: texture_atlas_layout,
                 index: animation_indices.idle,
-                ..default()
             },
         ),
         Transform::from_scale(Vec3::splat(16.0)),
         animation_indices,
-        PngTuberAnimationTimer(Timer::from_seconds(0.5, TimerMode::Once)),
+        PngTuberBlinkTimer(Timer::from_seconds(0.5, TimerMode::Once)),
         PngTuberState {
             talking: false,
             blinking: false,
@@ -89,72 +97,65 @@ fn setup(
         },
         VoiceIndicator,
         Transform::from_translation(Vec3::new(220.0, -220.0, 0.0)),
-        Visibility::Hidden,
     ));
 }
 
-fn detect_voice(
-    mut voice_indicator: Query<&mut Sprite, With<VoiceIndicator>>,
-    mut tuber_state: Query<&mut PngTuberState>,
-    mic: Res<MicrophoneAudio>,
-) {
-    let mut sprite = voice_indicator.single_mut().unwrap();
-    let mut max: f32 = 0.0;
+fn detect_voice(mut tuber_state: Single<&mut PngTuberState>, mic: Res<MicrophoneAudio>) {
+    let mut has_non_zero = false;
     for owo in mic.try_iter() {
-        for o in owo.iter() {
-            max = max.max(*o);
+        for o in owo {
+            if o > 0.01 {
+                tuber_state.talking = true;
+                return;
+            } else {
+                has_non_zero = true;
+            }
         }
     }
 
-    let mut state = tuber_state.single_mut().unwrap();
-    if max == 0.0 {
-        return;
-    } else if max > 0.1 {
-        sprite.color = Color::srgb(GREEN.red, GREEN.green, GREEN.blue);
-        state.talking = true;
-    } else {
-        sprite.color = Color::srgb(RED.red, RED.green, RED.blue);
-        state.talking = false;
+    if has_non_zero {
+        tuber_state.talking = false;
     }
 }
 
-fn animate_tuber(
-    mut png: Query<(
-        &mut Sprite,
-        &PngTuberAnimationIndices,
-        &mut PngTuberAnimationTimer,
-        &mut PngTuberState,
-    )>,
-    time: Res<Time>,
-) {
-    let (mut sprite, indices, anim_timer, mut tuber_state) = png.single_mut().unwrap();
-
-    let mut timer = anim_timer;
+fn blink_timer(png: Single<(&mut PngTuberBlinkTimer, &mut PngTuberState)>, time: Res<Time>) {
+    let (mut timer, mut state) = png.into_inner();
     timer.0.tick(time.delta());
     if timer.0.just_finished() {
-        tuber_state.blinking = !tuber_state.blinking;
-        if tuber_state.blinking {
+        state.blinking = !state.blinking;
+        if state.blinking {
             timer.0 = Timer::from_seconds(0.1, TimerMode::Once);
         } else {
             timer.0 = Timer::from_seconds(4.0, TimerMode::Once);
         }
     }
+}
+
+fn animate_tuber(png: Single<(&mut Sprite, &PngTuberAnimationIndices, &mut PngTuberState)>) {
+    let (mut sprite, indices, tuber_state) = png.into_inner();
+
     if let Some(atlas) = &mut sprite.texture_atlas {
-        match tuber_state.talking {
-            true => {
-                if tuber_state.blinking {
-                    atlas.index = indices.talking_blinking;
-                } else {
-                    atlas.index = indices.talking;
-                }
+        if tuber_state.talking {
+            if tuber_state.blinking {
+                atlas.index = indices.talking_blinking;
+            } else {
+                atlas.index = indices.talking;
             }
-            false => {
-                if tuber_state.blinking {
-                    atlas.index = indices.blinking;
-                } else {
-                    atlas.index = indices.idle;
-                }
-            }
+        } else if tuber_state.blinking {
+            atlas.index = indices.blinking;
+        } else {
+            atlas.index = indices.idle;
         }
+    }
+}
+
+fn animate_voice_indicator(
+    state: Single<&PngTuberState>,
+    mut voice_indicator: Single<&mut Sprite, With<VoiceIndicator>>,
+) {
+    if state.talking {
+        voice_indicator.color = Color::linear_rgb(0.0, 1.0, 0.0);
+    } else {
+        voice_indicator.color = Color::linear_rgb(1.0, 0.0, 0.0);
     }
 }

@@ -4,20 +4,22 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.16.0", default-features = true }
-bevy_mod_audio = "0.1.0"
-cpal = "0.16.0"
+bevy = { version = "0.17.2", default-features = true }
 
 # Set max log levels. This helps avoid unwanted low-severity log spam, which can affect performance.
 log = { version = "0.4", features = [
     "max_level_debug",
     "release_max_level_warn",
 ] }
-rodio = "0.20.1"
 tracing = { version = "0.1", features = [
     "max_level_debug",
     "release_max_level_warn",
 ] }
+
+# voice detection
+rodio = "0.21.1"
+cpal = "0.16.0"
+flume = "0.11.1"
 
 # Idiomatic Bevy code often triggers these lints, and the CI workflow treats them as errors.
 # In some cases they may still signal poor code quality however, so consider commenting out these lines.
